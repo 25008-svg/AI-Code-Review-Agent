@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autonomous Code Review Agent</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c1f26; --muted:#667085; --line:#e4e7ec;
+          --high:#d92d20; --medium:#dc6803; --low:#2e90fa; --add:#e6f6ec; --del:#fde8e8; --accent:#5b3df5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14161b; --card:#1d2027; --text:#e8eaee; --muted:#9aa3b2; --line:#2e333d;
+            --add:#16301f; --del:#3a1b1b; --accent:#8b7bff; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,Segoe UI,Arial,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:20px 24px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:20px; } header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  main { max-width:1100px; margin:0 auto; padding:20px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .card h2 { margin:0 0 10px; font-size:15px; }
+  textarea { width:100%; height:300px; font:13px/1.5 Consolas,Menlo,monospace; padding:12px;
+             border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); resize:vertical; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  select, button { font:inherit; padding:8px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; font-weight:600; }
+  button.primary:disabled { opacity:.6; cursor:wait; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .badge { padding:2px 8px; border-radius:999px; color:#fff; font-size:12px; }
+  .high { background:var(--high); } .medium { background:var(--medium); } .low { background:var(--low); }
+  .tag { font-size:12px; color:var(--muted); }
+  ol { margin:0; padding-left:20px; } li { margin:4px 0; font-size:14px; }
+  .stats { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+  .stat { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 12px; font-size:13px; }
+  .stat b { display:block; font-size:18px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:12px; } @media (max-width:800px){ .two{grid-template-columns:1fr;} }
+  pre { margin:0; padding:12px; background:var(--bg); border:1px solid var(--line); border-radius:8px;
+        font:12.5px/1.5 Consolas,Menlo,monospace; overflow:auto; max-height:360px; white-space:pre; }
+  .diff .a { background:var(--add); display:block; } .diff .d { background:var(--del); display:block; }
+  .diff .h { color:var(--muted); display:block; }
+  .muted { color:var(--muted); font-size:14px; } .err { color:var(--high); font-weight:600; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Autonomous Code Review Agent</h1>
+  <p>Paste Python code. The agent parses it (AST), applies expert rules, then searches for a fix sequence.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>1. Your code</h2>
+    <textarea id="code" spellcheck="false"></textarea>
+    <div class="row">
+      <label>Search algorithm
+        <select id="algo">
+          <option value="astar">A* (heuristic)</option>
+          <option value="bfs">BFS</option>
+          <option value="dfs">DFS</option>
+          <option value="hill">Hill Climbing</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="compare" checked> Compare all algorithms</label>
+      <button class="primary" id="go">Review code</button>
+      <span id="status" class="muted"></span>
+    </div>
+  </section>
+
+  <section id="out" class="hidden" style="display:grid;gap:16px">
+    <div class="card"><h2>2. Issues found (expert rules)</h2><div id="issues"></div></div>
+    <div id="fixwrap" class="card">
+      <h2>3. Agent's fix plan (search result)</h2>
+      <div class="stats" id="stats"></div>
+      <ol id="steps"></ol>
+    </div>
+    <div id="cmpwrap" class="card hidden"><h2>4. Algorithm comparison</h2><div id="cmp"></div></div>
+    <div id="codewrap" class="card">
+      <h2>5. Code before and after</h2>
+      <div class="two"><div><div class="tag">Original</div><pre id="orig"></pre></div>
+      <div><div class="tag">Fixed</div><pre id="fixed"></pre></div></div>
+      <h2 style="margin-top:14px">Diff</h2><pre id="diff" class="diff"></pre>
+    </div>
+  </section>
+</main>
+
+<script>
+const SAMPLE = `import os
+import sys
+import json
+
+
+def add_item(item, items=[]):
+    unused = 5
+    try:
+        items.append(item)
+    except:
+        pass
+    return items
+
+
+class Cart:
+    def total(self, prices):
+        t = 0
+        for p in prices:
+            if p > 0:
+                for q in [p]:
+                    if q:
+                        if q > 1:
+                            t += q
+        return t
+
+
+print(sys.argv, json.dumps({}))
+`;
+const $ = id => document.getElementById(id);
+$("code").value = SAMPLE;
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function table(headers, rows) {
+  const t = el("table"), h = el("tr");
+  headers.forEach(x => h.appendChild(el("th", x)));
+  t.appendChild(h);
+  rows.forEach(r => { const tr = el("tr"); r.forEach(c => { const td = el("td"); td.append(c); tr.appendChild(td); }); t.appendChild(tr); });
+  return t;
+}
+
+$("go").onclick = async () => {
+  const btn = $("go"); btn.disabled = true; $("status").textContent = "Reviewing...";
+  const code = $("code").value;
+  try {
+    const res = await fetch("/review", { method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ code, algo: $("algo").value, compare: $("compare").checked }) });
+    const d = await res.json();
+    if (d.error) throw new Error(d.error);
+    render(code, d);
+    $("status").textContent = "";
+  } catch (e) {
+    $("status").textContent = "Error: " + e.message + " (is server.py running?)";
+  }
+  btn.disabled = false;
+};
+
+function render(code, d) {
+  const out = $("out"); out.classList.remove("hidden"); out.style.display = "grid";
+
+  const iss = $("issues"); iss.replaceChildren();
+  if (!d.issues.length) iss.appendChild(el("p", "No issues found. Clean code!", "muted"));
+  else iss.appendChild(table(["Severity","Line","Rule","Message","Auto-fix"],
+    d.issues.map(i => [el("span", i.severity, "badge " + i.severity), String(i.line), i.rule, i.message, i.fixable ? "yes" : "no"])));
+
+  const syntax = d.issues.some(i => i.rule === "syntax-error");
+  ["fixwrap","codewrap"].forEach(id => $(id).classList.toggle("hidden", syntax));
+  $("cmpwrap").classList.add("hidden");
+  if (syntax) return;
+
+  const r = d.result;
+  $("stats").replaceChildren(
+    ...[["Algorithm", r.algo], ["Fixes applied", r.fixes.length], ["Nodes expanded", r.expanded],
+        ["Time (ms)", r.ms], ["Fixable left", r.remaining]].map(([k, v]) => {
+      const s = el("div", undefined, "stat"); s.append(String(k) + " ", el("b", String(v))); return s; }));
+  const steps = $("steps"); steps.replaceChildren();
+  if (!r.fixes.length) steps.appendChild(el("li", "Nothing to auto-fix. Remaining issues need a human."));
+  r.fixes.forEach(f => steps.appendChild(el("li", f.rule + " (original line " + f.line + ")")));
+  if (r.remaining > 0) steps.appendChild(el("li", "Search stopped at the node limit; some fixes were not reached."));
+
+  if (d.compare) {
+    $("cmpwrap").classList.remove("hidden");
+    $("cmp").replaceChildren(table(["Algorithm","Fixes","Nodes expanded","Time (ms)","Fixable left"],
+      d.compare.map(c => [c.algo, String(c.fixes), String(c.expanded), String(c.ms), String(c.remaining)])));
+  }
+  $("orig").textContent = code;
+  $("fixed").textContent = r.fixed;
+  const df = $("diff"); df.replaceChildren();
+  d.diff.forEach(l => {
+    const cls = l.startsWith("+++") || l.startsWith("---") || l.startsWith("@@") ? "h" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : "";
+    df.appendChild(el("span", l || " ", cls));
+  });
+  if (!d.diff.length) df.textContent = "No changes.";
+}
+</script>
+</body>
+</html>
